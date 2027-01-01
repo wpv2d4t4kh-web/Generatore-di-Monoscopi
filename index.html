@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Generatore di monoscopi</title>
+<meta name="claude:search" content="Generatore di monoscopi TV (test card) per provare schermi e proiettori. Si scelgono modello, risoluzione, nome emittente, orologio e tono audio, poi si va a schermo intero o si salva un PNG.">
+<style>
+:root{box-sizing:border-box;--bg:#e4e6e8;--fg:#15181c;--panel:#fff;--line:#b6bbc1;--on:#1c3fd1;--onfg:#fff;color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17191d;--fg:#eceef0;--panel:#23262c;--line:#454a53;--on:#8ea4ff;--onfg:#101320;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#17191d;--fg:#eceef0;--panel:#23262c;--line:#454a53;--on:#8ea4ff;--onfg:#101320;color-scheme:dark}
+*,*:before,*:after{box-sizing:inherit}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:16px;display:grid;gap:14px}
+h1{font-size:22px;margin:0}
+canvas{display:block;width:100%;max-height:70vh;object-fit:contain;background:#000}
+canvas:fullscreen{max-height:none;height:100%;cursor:none}
+.m,.a{display:flex;flex-wrap:wrap;gap:6px}
+.c{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+label{display:grid;gap:3px}
+button,input,select{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 11px;min-width:0}
+button{cursor:pointer}
+button[aria-pressed="true"]{background:var(--on);border-color:var(--on);color:var(--onfg)}
+:focus-visible{outline:3px solid var(--on);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Generatore di monoscopi</h1>
+<canvas id="cv" aria-label="Anteprima del monoscopio"></canvas>
+<div class="m" id="modes"></div>
+<div class="c">
+<label>Standard TV (simulato)<select id="std"><option value="">Nessuno</option><option>PAL B/G</option><option>PAL D/K</option><option>PAL I</option><option>PAL L</option><option>SECAM L</option><option>NTSC-M</option></select></label>
+<label>Risoluzione<select id="res"><option>768x576</option><option>640x480</option>
+<option selected>1920x1080</option><option>3840x2160</option><option>1280x720</option><option>1024x768</option><option>720x576</option><option>1080x1920</option></select></label>
+<label>Nome emittente<input id="name" value="TELE UNO" maxlength="24"></label>
+<label>Sottotitolo<input id="sub" value="Prove tecniche di trasmissione" maxlength="40"></label>
+<label>Orologio e data<select id="clock"><option value="1">Visibili</option><option value="0">Nascosti</option></select></label>
+<label>Frequenza del tono<select id="hz"><option>1000</option><option>440</option><option>100</option><option>10000</option></select></label>
+</div>
+<div class="c">
+<label>Tua foto o video<input id="file" type="file" accept="image/*,video/*"></label>
+<label>Adattamento<select id="fit"><option value="min">Intera, con bande nere</option><option value="max">Riempi e ritaglia</option></select></label>
+</div>
+<div class="a">
+<button id="play" hidden>Pausa video</button>
+<button id="mute" hidden>Attiva audio video</button>
+<button id="find">Rileva schermi</button>
+<button id="send">Manda agli schermi</button>
+<button id="stop">Chiudi uscite</button>
+<button id="full">Anteprima a schermo intero</button>
+<button id="tone" aria-pressed="false">Attiva tono</button>
+<button id="save" hidden>Salva PNG</button>
+</div>
+<div id="info"></div>
+<div class="a" id="screens"></div>
+<div id="msg" role="status">Premi “Rileva schermi”, spunta quelli da usare, poi “Manda agli schermi”.</div>
+</main>
+<script>
+const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
+const COL=['#bfbfbf','#bfbf00','#00bfbf','#00bf00','#bf00bf','#bf0000','#0000bf'];
+let W,H,U,mode=0,outs=[],list=[];
+const say=t=>$('msg').textContent=t;
+function paint(w){if(w.closed)return;const c=w.document.querySelector('canvas');if(c.width!=W||c.height!=H){c.width=W;c.height=H}c.getContext('2d').drawImage(cv,0,0)}
+const R=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,Math.ceil(w),Math.ceil(h))};
+const row=(cs,x,y,w,h)=>cs.forEach((c,i)=>R(x+i*w/cs.length,y,w/cs.length,h,c));
+const grays=n=>Array.from({length:n},(_,i)=>{const v=Math.round(i*255/(n-1));return`rgb(${v},${v},${v})`});
+function text(t,y,s,bg=true){g.font=`bold ${s}px system-ui,sans-serif`;g.textAlign='center';g.textBaseline='middle';
+const w=Math.min(g.measureText(t).width+s,W*.9);if(bg)R(W/2-w/2,y-s*.7,w,s*1.4,'#000');g.fillStyle='#fff';g.fillText(t,W/2,y,w-s*.5)}
+function grid(step,c,lw){g.strokeStyle=c;g.lineWidth=lw;g.beginPath();
+for(let x=W/2%step;x<=W;x+=step){g.moveTo(x,0);g.lineTo(x,H)}
+for(let y=H/2%step;y<=H;y+=step){g.moveTo(0,y);g.lineTo(W,y)}g.stroke()}
+function ring(x,y,r){g.beginPath();g.arc(x,y,r,0,7);g.stroke()}
+function star(x,y,r){R(x-r,y-r,2*r,2*r,'#fff');g.fillStyle='#000';for(let i=0;i<36;i++){g.beginPath();g.moveTo(x,y);g.arc(x,y,r,i*Math.PI/18,(i+.5)*Math.PI/18);g.fill()}}
+function lines(x,y,w,h){R(x,y,w,h,'#fff');[8,5,3,2,1].forEach((p,i)=>{for(let k=0;k<w/5-p;k+=2*p)R(x+i*w/5+k,y,p,h,'#000')})}
+const MODES=[
+['Monoscopio',()=>{R(0,0,W,H,'#666');grid(U/12,'#fff',U/400);
+ const e=U/24;for(let i=0;i*e<W;i++){R(i*e,0,e,e/2,i%2?'#000':'#fff');R(i*e,H-e/2,e,e/2,i%2?'#fff':'#000')}
+ const r=U*.43,x=W/2-r,y=H/2-r,d=2*r;
+ g.save();g.beginPath();g.arc(W/2,H/2,r,0,7);g.clip();R(x,y,d,d,'#000');
+ row(['#fff','#000','#fff','#000','#fff','#000','#fff','#000'],x,y+d*.08,d,d*.07);
+ row(COL,x,y+d*.15,d,d*.22);row(grays(8),x,y+d*.45,d,d*.14);lines(x,y+d*.59,d,d*.14);
+ row(['#0000bf','#bf0000','#bf00bf','#00bf00'],x,y+d*.73,d,d*.27);g.restore();
+ g.strokeStyle='#fff';g.lineWidth=U/200;ring(W/2,H/2,r);
+ const c=U*.085;[[c*1.4,c*1.4],[W-c*1.4,c*1.4],[c*1.4,H-c*1.4],[W-c*1.4,H-c*1.4]].forEach(p=>{star(...p,c*.7);g.strokeStyle='#000';ring(...p,c)});
+ text($('name').value,y+d*.41,U*.05);
+ if($('sub').value)text($('sub').value,y+d*.82,U*.032);
+ if($('clock').value=='1')text(new Date().toLocaleDateString('it-IT')+'   '+new Date().toLocaleTimeString('it-IT'),y+d*.91,U*.032)}],
+['Barre SMPTE',()=>{row(COL,0,0,W,H*.67);row(['#0000bf','#131313','#bf00bf','#131313','#00bfbf','#131313','#bfbfbf'],0,H*.67,W,H*.08);
+ const b=W*5/28;row(['#00214c','#fff','#32006a','#131313'],0,H*.75,b*4,H*.25);R(b*4,H*.75,W-b*4,H*.25,'#131313');
+ row(['#090909','#131313','#1d1d1d'],W*5/7,H*.75,W/7,H*.25)}],
+['Barre 100%',()=>row(['#fff','#ff0','#0ff','#0f0','#f0f','#f00','#00f','#000'],0,0,W,H)],
+['Griglia',()=>{R(0,0,W,H,'#000');grid(U/12,'#fff',2);g.strokeStyle='#fff';ring(W/2,H/2,U*.45);
+ [[U/8,U/8],[W-U/8,U/8],[U/8,H-U/8],[W-U/8,H-U/8]].forEach(p=>ring(...p,U/9))}],
+['Grigi',()=>{row(grays(11),0,0,W,H/2);const q=g.createLinearGradient(0,0,W,0);q.addColorStop(0,'#000');q.addColorStop(1,'#fff');R(0,H/2,W,H/4,q);
+ R(0,H*.75,W,H/4,'#000');row(['#000','#050505','#000','#0a0a0a','#000'],0,H*.75,W/2,H/4);row(['#fff','#fafafa','#fff','#f5f5f5','#fff'],W/2,H*.75,W/2,H/4)}],
+['Risoluzione',()=>{R(0,0,W,H,'#808080');star(W/2,H/2,U*.3);lines(W*.1,H*.04,W*.8,U*.1);lines(W*.1,H*.96-U*.1,W*.8,U*.1)}],
+['Scacchiera',()=>{for(let i=0;i<8;i++)for(let j=0;j<8;j++)R(i*W/8,j*H/8,W/8,H/8,(i+j)%2?'#000':'#fff')}],
+...[['Rosso','#f00'],['Verde','#0f0'],['Blu','#00f'],['Bianco','#fff'],['Nero','#000']].map(([n,c])=>[n,()=>R(0,0,W,H,c)])
+];
+function draw(){[W,H]=$('res').value.split('x').map(Number);if(cv.width!=W||cv.height!=H){cv.width=W;cv.height=H}U=Math.min(W,H);MODES[mode][1]();tv();outs.forEach(paint)}
+const STD={'PAL B/G':[625,50,5,'5,5 MHz FM','7 MHz (B), 8 MHz (G)'],'PAL D/K':[625,50,6,'6,5 MHz FM','8 MHz'],'PAL I':[625,50,5.5,'6,0 MHz FM','8 MHz'],'PAL L':[625,50,6,'6,5 MHz AM','8 MHz'],'SECAM L':[625,50,6,'6,5 MHz AM','8 MHz'],'NTSC-M':[525,59.94,4.2,'4,5 MHz FM','6 MHz']};
+const tmp=document.createElement('canvas');
+function tv(){const n=$('std').value,t=STD[n];if(!t)return;
+tmp.width=Math.round(t[2]*104);tmp.height=t[0]==625?576:480;tmp.getContext('2d').drawImage(cv,0,0,tmp.width,tmp.height);g.drawImage(tmp,0,0,W,H);text(n,U*.07,U*.035)}
+$('std').onchange=()=>{const n=$('std').value,t=STD[n];$('res').value=!t?'1920x1080':t[0]==625?'768x576':'640x480';
+$('info').textContent=t?`${n}: ${t[0]} righe, ${String(t[1]).replace('.',',')} semiquadri/s, banda video ${String(t[2]).replace('.',',')} MHz, portante audio ${t[3]}, canale ${t[4]}.`+(n=='PAL L'?' Nota: lo standard L in trasmissione usa SECAM.':''):'';draw()};
+function pick(i){mode=(i+MODES.length)%MODES.length;[...$('modes').children].forEach((b,j)=>b.setAttribute('aria-pressed',j==mode));draw()}
+MODES.forEach(([n],i)=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>pick(i);$('modes').append(b)});
+['res','name','sub','clock'].forEach(i=>$(i).oninput=draw);
+$('full').onclick=()=>{const f=cv.requestFullscreen||cv.webkitRequestFullscreen;const no=()=>$('msg').textContent='Schermo intero non disponibile su questo dispositivo: salva il PNG e aprilo dalle foto.';if(!f)return no();Promise.resolve(f.call(cv)).catch(no)};
+cv.onclick=()=>{if(document.fullscreenElement)pick(mode+1)};
+onkeydown=e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;if(e.key=='ArrowRight')pick(mode+1);if(e.key=='ArrowLeft')pick(mode-1)};
+let ac,osc;
+$('tone').onclick=()=>{if(osc){osc.stop();osc=null}else{ac=ac||new AudioContext();ac.resume();osc=ac.createOscillator();const v=ac.createGain();v.gain.value=.1;osc.frequency.value=$('hz').value;osc.connect(v).connect(ac.destination);osc.start()}
+$('tone').setAttribute('aria-pressed',!!osc);$('tone').textContent=osc?'Ferma tono':'Attiva tono'};
+$('hz').oninput=()=>{if(osc)osc.frequency.value=$('hz').value};
+let media,url;
+function mine(){R(0,0,W,H,'#000');const w=media&&(media.videoWidth||media.naturalWidth),h=media&&(media.videoHeight||media.naturalHeight);
+if(!w)return text('Scegli una foto o un video',H/2,U*.045);
+const k=Math[$('fit').value](W/w,H/h);g.drawImage(media,(W-w*k)/2,(H-h*k)/2,w*k,h*k)}
+MODES.push(['Foto o video',mine]);
+const MI=MODES.length-1,mb=document.createElement('button');mb.textContent='Foto o video';mb.onclick=()=>pick(MI);$('modes').append(mb);
+function labels(){const v=media&&media.tagName=='VIDEO';$('play').hidden=$('mute').hidden=!v;if(v){$('play').textContent=media.paused?'Riprendi video':'Pausa video';$('mute').textContent=media.muted?'Attiva audio video':'Silenzia video'}}
+$('file').onchange=()=>{const f=$('file').files[0];if(!f)return;if(media&&media.pause)media.pause();if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(f);
+const v=f.type.startsWith('video'),m=media=document.createElement(v?'video':'img');
+m.onerror=()=>say('Formato non supportato dal browser. Prova JPG, PNG o MP4 (H.264).');
+if(v){m.muted=true;m.loop=true;m.playsInline=true;m.onloadeddata=m.onplay=m.onpause=()=>{labels();draw()}}else m.onload=draw;
+m.src=url;if(v)m.play().catch(()=>{});labels();pick(MI)};
+$('play').onclick=()=>{media.paused?media.play():media.pause()};
+$('mute').onclick=()=>{media.muted=!media.muted;labels()};
+$('fit').oninput=draw;
+(function loop(){if(mode==MI&&media&&media.tagName=='VIDEO'&&!media.paused)draw();requestAnimationFrame(loop)})();
+pick(0);setInterval(()=>{if(mode==0)draw()},1000);
+$('save').hidden=false;
+$('save').onclick=()=>cv.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`monoscopio-${W}x${H}.png`;a.click()});
+function boxes(){$('screens').replaceChildren(...list.map((sc,i)=>{const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=i;c.checked=false;l.style.display='flex';l.append(c,`${sc.label||'Schermo '+(i+1)} (${sc.width}×${sc.height})${sc.isPrimary?', principale':''}`);return l}))}
+$('find').onclick=async()=>{try{const d=await getScreenDetails();const up=()=>{list=[...d.screens];boxes()};d.onscreenschange=up;up();say('Schermi trovati: '+list.length+'.')}catch(e){say('Rilevamento non disponibile (serve Chrome o Edge con il permesso concesso). Premi “Manda agli schermi”, trascina la finestra sul monitor e cliccala.')}};
+function open1(sc,i){const pos=sc?`,left=${sc.availLeft},top=${sc.availTop},width=${sc.availWidth},height=${sc.availHeight}`:',width=960,height=540';
+const w=window.open('','uscita'+i,'popup'+pos);if(!w)return false;
+w.document.body.innerHTML='<canvas style="width:100%;height:100%;object-fit:contain"></canvas><p style="position:fixed;top:8px;left:8px;background:#000;color:#fff;padding:8px;font:16px sans-serif">Clicca per lo schermo intero</p>';
+w.document.body.style.cssText='margin:0;height:100vh;background:#000;overflow:hidden';w.document.title='Uscita '+(i+1);
+const p=w.document.querySelector('p');w.document.onclick=()=>w.document.documentElement.requestFullscreen();
+w.document.onfullscreenchange=()=>p.hidden=!!w.document.fullscreenElement;
+outs=outs.filter(o=>o!==w&&!o.closed);outs.push(w);paint(w);return true}
+$('send').onclick=()=>{const sel=[...$('screens').querySelectorAll(':checked')].map(c=>+c.value);
+if(list.length&&!sel.length)return say('Spunta almeno uno schermo.');
+if(list.length)outs.forEach(w=>{if(!sel.includes(+w.name.slice(6)))w.close()});
+const ok=(sel.length?sel:[0]).map(i=>open1(list[i],i));
+say(ok.every(Boolean)?'Clicca una volta su ogni uscita per lo schermo intero. Poi controlla tutto da qui.':'Il browser ha bloccato una finestra: consenti i popup e premi di nuovo.')};
+$('stop').onclick=()=>{outs.forEach(w=>w.close());outs=[]};
+onpagehide=$('stop').onclick;
+</script>
+</body>
+</html>
